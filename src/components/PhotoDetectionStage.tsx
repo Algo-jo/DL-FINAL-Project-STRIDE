@@ -31,7 +31,7 @@ export function PhotoDetectionStage() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [previewDataUrl, setPreviewDataUrl] = useState<string | null>(null);
 
   const [customName, setCustomName] = useState<string>('');
   const [isEditingName, setIsEditingName] = useState<boolean>(false);
@@ -39,35 +39,16 @@ export function PhotoDetectionStage() {
 
   const [isLoading, setIsLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [result, setResult] = useState<PredictionResponse & { cropped_image_base64: string } | null>(null);
+  const [result, setResult] = useState<(PredictionResponse & { cropped_image_base64: string }) | null>(null);
   const [submissionTime, setSubmissionTime] = useState<string>('');
 
-  const handleFileSelected = async (file: File) => {
-    if (!file.type.startsWith('image/')) {
-      setErrorMsg('Please select a valid image file (JPG, PNG, WebP).');
-      return;
-    }
-    setErrorMsg(null);
-    setSelectedFile(file);
-    setCustomName(file.name);
-    setIsEditingName(false);
-    setNotes('');
-
-    const objectUrl = URL.createObjectURL(file);
-    setPreviewUrl(objectUrl);
-    setResult(null);
-
-    const nowFormatted = new Date().toLocaleString('en-US', {
-      day: '2-digit',
-      month: 'short',
-      year: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-      second: '2-digit',
+  const fileToDataUrl = (file: File): Promise<string> => {
+    return new Promise((resolve) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result as string);
+      reader.onerror = () => resolve('');
+      reader.readAsDataURL(file);
     });
-    setSubmissionTime(nowFormatted);
-
-    await runDetection(file, objectUrl);
   };
 
   const computeCroppedImageBase64 = (
@@ -79,7 +60,6 @@ export function PhotoDetectionStage() {
         resolve('');
         return;
       }
-      // Find top detection by confidence
       const top = detections.reduce((best, cur) =>
         cur.confidence > best.confidence ? cur : best
       );
@@ -87,12 +67,10 @@ export function PhotoDetectionStage() {
       const iw = imgEl.naturalWidth || imgEl.width;
       const ih = imgEl.naturalHeight || imgEl.height;
 
-      const padX = Math.round((x2 - x1) * 0.15);
-      const padY = Math.round((y2 - y1) * 0.15);
-      const cx1 = Math.max(0, Math.floor(x1 - padX));
-      const cy1 = Math.max(0, Math.floor(y1 - padY));
-      const cx2 = Math.min(iw, Math.ceil(x2 + padX));
-      const cy2 = Math.min(ih, Math.ceil(y2 + padY));
+      const cx1 = Math.max(0, Math.floor(x1));
+      const cy1 = Math.max(0, Math.floor(y1));
+      const cx2 = Math.min(iw, Math.ceil(x2));
+      const cy2 = Math.min(ih, Math.ceil(y2));
       const cw = Math.max(10, cx2 - cx1);
       const ch = Math.max(10, cy2 - cy1);
 
@@ -106,11 +84,39 @@ export function PhotoDetectionStage() {
       }
 
       ctx.drawImage(imgEl, cx1, cy1, cw, ch, 0, 0, cw, ch);
-      resolve(canvas.toDataURL('image/jpeg', 0.85));
+      resolve(canvas.toDataURL('image/jpeg', 0.90));
     });
   };
 
-  const runDetection = async (file: File, objectUrl: string) => {
+  const handleFileSelected = async (file: File) => {
+    if (!file.type.startsWith('image/')) {
+      setErrorMsg('Please select a valid image file (JPG, PNG, WebP).');
+      return;
+    }
+    setErrorMsg(null);
+    setSelectedFile(file);
+    setCustomName(file.name);
+    setIsEditingName(false);
+    setNotes('');
+
+    const dataUrl = await fileToDataUrl(file);
+    setPreviewDataUrl(dataUrl);
+    setResult(null);
+
+    const nowFormatted = new Date().toLocaleString('en-US', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    });
+    setSubmissionTime(nowFormatted);
+
+    await runDetection(file, dataUrl);
+  };
+
+  const runDetection = async (file: File, base64OriginalUrl: string) => {
     setIsLoading(true);
     setErrorMsg(null);
 
@@ -134,11 +140,10 @@ export function PhotoDetectionStage() {
 
       const data = (await resp.json()) as PredictionResponse;
 
-      // Generate cropped image from bbox if backend didn't return cropped_image_base64
       let croppedBase64 = data.cropped_image_base64 || '';
-      if (!croppedBase64 && data.detections && data.detections.length > 0) {
+      if (!croppedBase64 && data.detections && data.detections.length > 0 && base64OriginalUrl) {
         const img = new Image();
-        img.src = objectUrl;
+        img.src = base64OriginalUrl;
         await new Promise((r) => {
           if (img.complete) r(null);
           else img.onload = () => r(null);
@@ -200,7 +205,7 @@ export function PhotoDetectionStage() {
     .value { color: #0f172a; text-align: right; }
     .images-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin: 16px 0; }
     .image-box { text-align: center; background: #000; padding: 8px; border-radius: 6px; border: 1px solid #cbd5e1; }
-    .image-box h4 { color: #fff; font-size: 12px; margin: 0 0 6px 0; }
+    .image-box h4 { color: #fff; font-size: 12px; margin: 0 0 6px 0; text-transform: uppercase; }
     .image-box img { max-width: 100%; max-height: 240px; border-radius: 4px; object-fit: contain; }
     .notes-box { background: #fffbeb; border: 1px solid #fde68a; border-radius: 8px; padding: 12px; margin-top: 20px; font-size: 12px; }
     .footer { margin-top: 30px; text-align: center; font-size: 10px; color: #94a3b8; border-top: 1px solid #e2e8f0; padding-top: 10px; }
@@ -222,10 +227,10 @@ export function PhotoDetectionStage() {
   <div class="images-grid">
     <div class="image-box">
       <h4>Original Image</h4>
-      <img src="${previewUrl || ''}" alt="Original" />
+      <img src="${previewDataUrl || ''}" alt="Original" />
     </div>
     <div class="image-box">
-      <h4>Cropped Image (BBox)</h4>
+      <h4>Cropped Image</h4>
       <img src="${getImageSrc(result?.cropped_image_base64 || result?.image_base64 || '')}" alt="Cropped" />
     </div>
   </div>
@@ -340,61 +345,41 @@ export function PhotoDetectionStage() {
             </div>
           )}
 
-          {/* Left: Original Image & Cropped Image Side-by-Side | Right: Static Report */}
+          {/* Main View: Left = BBox Detection Image + Classification | Right = Incident Report */}
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-2 items-start">
-            {/* Left: Original Image & Cropped Image Side-by-Side */}
+            {/* Left: BBox Detection Output */}
             <div className="overflow-hidden rounded-xl border border-slate-800 bg-[#111827] shadow-lg">
               <div className="border-b border-slate-800 bg-[#0E1420] px-4 py-3 flex items-center justify-between">
                 <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
-                  Detection Visualizations
+                  Object Detection Output (BBox)
                 </h3>
-                <span className="font-mono text-xs text-slate-400">
-                  Classification: {getTopClassification()}
+                <span className="font-mono text-xs text-red-400 font-bold">
+                  {getTopClassification()}
                 </span>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-black p-4 min-h-[380px] items-center">
+              <div className="flex flex-col items-center justify-center bg-black p-6 min-h-[400px]">
                 {isLoading ? (
-                  <div className="col-span-2 flex flex-col items-center justify-center py-24">
+                  <div className="flex flex-col items-center justify-center py-24">
                     <Loader2 className="h-8 w-8 animate-spin text-red-500" />
                     <span className="mt-3 text-xs text-slate-300">
-                      Processing detection &amp; cropping...
+                      Processing detection &amp; bounding box...
                     </span>
                   </div>
                 ) : (
-                  <>
-                    {/* Original Image Card */}
-                    <div className="flex flex-col items-center bg-[#0B0F17] rounded-lg p-2.5 border border-slate-800">
-                      <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2">
-                        Original Image
-                      </span>
-                      {previewUrl ? (
+                  <div className="flex flex-col items-center w-full">
+                    {result?.image_base64 ? (
+                      <div className="relative group">
                         <img
-                          src={previewUrl}
-                          alt="Original"
-                          className="max-h-[320px] w-auto rounded object-contain"
+                          src={getImageSrc(result.image_base64)}
+                          alt="Detection BBox"
+                          className="max-h-[360px] w-auto rounded-lg border border-slate-800 object-contain shadow-md"
                         />
-                      ) : (
-                        <div className="py-20 text-xs text-slate-500">No image</div>
-                      )}
-                    </div>
-
-                    {/* Cropped Image Card */}
-                    <div className="flex flex-col items-center bg-[#0B0F17] rounded-lg p-2.5 border border-slate-800">
-                      <span className="text-[11px] font-semibold uppercase tracking-wider text-sky-400 mb-2">
-                        Cropped Image (BBox)
-                      </span>
-                      {result?.cropped_image_base64 || result?.image_base64 ? (
-                        <img
-                          src={getImageSrc(result?.cropped_image_base64 || result?.image_base64 || '')}
-                          alt="Cropped BBox"
-                          className="max-h-[320px] w-auto rounded object-contain"
-                        />
-                      ) : (
-                        <div className="py-20 text-xs text-slate-500">No crop available</div>
-                      )}
-                    </div>
-                  </>
+                      </div>
+                    ) : (
+                      <div className="py-24 text-xs text-slate-500">No detection image</div>
+                    )}
+                  </div>
                 )}
               </div>
 
@@ -411,7 +396,7 @@ export function PhotoDetectionStage() {
               </div>
             </div>
 
-            {/* Right: Static Report */}
+            {/* Right: Incident Report */}
             <div className="rounded-xl border border-slate-800 bg-[#111827] p-5 space-y-5 shadow-lg">
               <div className="flex items-center gap-2 border-b border-slate-800 pb-3">
                 <FileText className="h-4 w-4 text-red-400" />
