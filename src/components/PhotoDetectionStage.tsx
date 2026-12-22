@@ -39,7 +39,7 @@ export function PhotoDetectionStage() {
 
   const [isLoading, setIsLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [result, setResult] = useState<PredictionResponse | null>(null);
+  const [result, setResult] = useState<PredictionResponse & { cropped_image_base64: string } | null>(null);
   const [submissionTime, setSubmissionTime] = useState<string>('');
 
   const handleFileSelected = async (file: File) => {
@@ -67,10 +67,50 @@ export function PhotoDetectionStage() {
     });
     setSubmissionTime(nowFormatted);
 
-    await runDetection(file);
+    await runDetection(file, objectUrl);
   };
 
-  const runDetection = async (file: File) => {
+  const computeCroppedImageBase64 = (
+    imgEl: HTMLImageElement,
+    detections: DetectionItem[]
+  ): Promise<string> => {
+    return new Promise((resolve) => {
+      if (!detections || detections.length === 0) {
+        resolve('');
+        return;
+      }
+      // Find top detection by confidence
+      const top = detections.reduce((best, cur) =>
+        cur.confidence > best.confidence ? cur : best
+      );
+      const [x1, y1, x2, y2] = top.bbox; // [xmin, ymin, xmax, ymax]
+      const iw = imgEl.naturalWidth || imgEl.width;
+      const ih = imgEl.naturalHeight || imgEl.height;
+
+      const padX = Math.round((x2 - x1) * 0.15);
+      const padY = Math.round((y2 - y1) * 0.15);
+      const cx1 = Math.max(0, Math.floor(x1 - padX));
+      const cy1 = Math.max(0, Math.floor(y1 - padY));
+      const cx2 = Math.min(iw, Math.ceil(x2 + padX));
+      const cy2 = Math.min(ih, Math.ceil(y2 + padY));
+      const cw = Math.max(10, cx2 - cx1);
+      const ch = Math.max(10, cy2 - cy1);
+
+      const canvas = document.createElement('canvas');
+      canvas.width = cw;
+      canvas.height = ch;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        resolve('');
+        return;
+      }
+
+      ctx.drawImage(imgEl, cx1, cy1, cw, ch, 0, 0, cw, ch);
+      resolve(canvas.toDataURL('image/jpeg', 0.85));
+    });
+  };
+
+  const runDetection = async (file: File, objectUrl: string) => {
     setIsLoading(true);
     setErrorMsg(null);
 
@@ -93,7 +133,23 @@ export function PhotoDetectionStage() {
       }
 
       const data = (await resp.json()) as PredictionResponse;
-      setResult(data);
+
+      // Generate cropped image from bbox if backend didn't return cropped_image_base64
+      let croppedBase64 = data.cropped_image_base64 || '';
+      if (!croppedBase64 && data.detections && data.detections.length > 0) {
+        const img = new Image();
+        img.src = objectUrl;
+        await new Promise((r) => {
+          if (img.complete) r(null);
+          else img.onload = () => r(null);
+        });
+        croppedBase64 = await computeCroppedImageBase64(img, data.detections);
+      }
+
+      setResult({
+        ...data,
+        cropped_image_base64: croppedBase64 || data.image_base64,
+      });
     } catch (err) {
       setErrorMsg(
         err instanceof Error
@@ -146,7 +202,7 @@ export function PhotoDetectionStage() {
     .image-box { text-align: center; background: #000; padding: 8px; border-radius: 6px; border: 1px solid #cbd5e1; }
     .image-box h4 { color: #fff; font-size: 12px; margin: 0 0 6px 0; }
     .image-box img { max-width: 100%; max-height: 240px; border-radius: 4px; object-fit: contain; }
-    .notes-box { background: #fffbeb; border: 1px solid #fde68a; border-radius: 8px; padding: 12px; margin-top: 16px; font-size: 12px; }
+    .notes-box { background: #fffbeb; border: 1px solid #fde68a; border-radius: 8px; padding: 12px; margin-top: 20px; font-size: 12px; }
     .footer { margin-top: 30px; text-align: center; font-size: 10px; color: #94a3b8; border-top: 1px solid #e2e8f0; padding-top: 10px; }
   </style>
 </head>
@@ -302,7 +358,7 @@ export function PhotoDetectionStage() {
                   <div className="col-span-2 flex flex-col items-center justify-center py-24">
                     <Loader2 className="h-8 w-8 animate-spin text-red-500" />
                     <span className="mt-3 text-xs text-slate-300">
-                      Processing detection &amp; cropping on backend...
+                      Processing detection &amp; cropping...
                     </span>
                   </div>
                 ) : (
